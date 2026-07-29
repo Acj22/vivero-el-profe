@@ -47,7 +47,7 @@ function SocioModal({ item, onClose, onSaved }) {
     try {
       const payload = {
         ...form,
-        modificadoPor: user?.email,
+        modificadoPor: user?.codigo || user?.email || 'Sistema',
         fechaModificacion: serverTimestamp(),
       };
       if (item?.id) {
@@ -55,7 +55,7 @@ function SocioModal({ item, onClose, onSaved }) {
         toast('Socio actualizado correctamente', 'success');
       } else {
         payload.fechaCreacion = serverTimestamp();
-        payload.creadoPor = user?.email;
+        payload.creadoPor = user?.codigo || user?.email || 'Sistema';
         await addDoc(collection(db, 'socios'), payload);
         toast('Socio registrado correctamente', 'success');
       }

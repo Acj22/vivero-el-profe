@@ -1,20 +1,23 @@
 import { useState, useEffect, useRef } from 'react';
 import { db } from '../../firebase/config';
 import {
-  collection, getDocs, doc, addDoc,
+  collection, getDocs, doc, addDoc, getDoc,
   serverTimestamp, query, orderBy, where, Timestamp,
   writeBatch, increment
 } from 'firebase/firestore';
+import { useLocation } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { useConfig } from '../../contexts/ConfigContext';
 import { nextFolio } from '../../utils/firestore';
 import {
   Plus, Search, X, Trash2, Eye,
-  Printer, Check
+  Printer, Check, AlertTriangle
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
+
+const FALLBACK_FORMAS_PAGO = ['Efectivo', 'Transferencia', 'Tarjeta', 'Crédito'];
 
 /* ─── Buscador artículos (Optimizado) ───────────────────── */
 function ArticuloBuscador({ onSelect }) {
@@ -124,6 +127,7 @@ function TicketModal({ venta, lineas, config, onClose }) {
         <div class="row"><span>Folio:</span><span>${venta.folio}</span></div>
         <div class="row"><span>Fecha:</span><span>${format(fecha, 'dd/MM/yyyy HH:mm')}</span></div>
         <div class="row"><span>Cliente:</span><span>${venta.clienteNombre || 'Mostrador'}</span></div>
+        <div class="row"><span>Pago:</span><span>${venta.formaPago || 'Efectivo'}</span></div>
         <hr/>
         ${lineas.map(l => `
           <div class="row">
@@ -169,6 +173,7 @@ function TicketModal({ venta, lineas, config, onClose }) {
             <div className="ticket-row"><span>Folio:</span><span>{venta.folio}</span></div>
             <div className="ticket-row"><span>Fecha:</span><span>{format(fecha, 'dd/MM/yyyy HH:mm')}</span></div>
             <div className="ticket-row"><span>Cliente:</span><span>{venta.clienteNombre || 'Mostrador'}</span></div>
+            <div className="ticket-row"><span>Forma de Pago:</span><span>{venta.formaPago || 'Efectivo'}</span></div>
             <hr className="ticket-divider" />
             {lineas.map((l, i) => (
               <div key={i}>
@@ -209,14 +214,16 @@ function NuevaVentaModal({ onClose, onSaved }) {
   const { toast } = useToast();
   const { fmt, config } = useConfig();
 
-  const [clientes, setClientes]     = useState([]);
-  const [clienteId, setClienteId]   = useState('');
+  const [clientes, setClientes]           = useState([]);
+  const [formasPago, setFormasPago]       = useState(FALLBACK_FORMAS_PAGO);
+  const [formaPago, setFormaPago]         = useState(FALLBACK_FORMAS_PAGO[0]);
+  const [clienteId, setClienteId]         = useState('');
   const [clienteNombre, setClienteNombre] = useState('');
-  const [esMostrador, setEsMostrador] = useState(false);
+  const [esMostrador, setEsMostrador]     = useState(false);
   const [nombreMostrador, setNombreMostrador] = useState('');
-  const [fecha, setFecha]           = useState(format(new Date(), 'yyyy-MM-dd'));
-  const [lineas, setLineas]         = useState([]);
-  const [loading, setLoading]       = useState(false);
+  const [fecha, setFecha]                 = useState(format(new Date(), 'yyyy-MM-dd'));
+  const [lineas, setLineas]               = useState([]);
+  const [loading, setLoading]             = useState(false);
   const [ventaGuardada, setVentaGuardada] = useState(null);
   const [lineasTicket, setLineasTicket]   = useState([]);
   const [showTicket, setShowTicket]       = useState(false);
@@ -227,10 +234,18 @@ function NuevaVentaModal({ onClose, onSaved }) {
         setClientes(snap.docs.map(d => ({ id: d.id, ...d.data() }))
           .filter(s => s.tipo === 'cliente' || s.tipo === 'ambos'));
       });
+
+    getDocs(collection(db, 'catalogos/formas_pago/items'))
+      .then(snap => {
+        const list = snap.docs.map(d => d.data().nombre).filter(Boolean);
+        if (list.length > 0) {
+          setFormasPago(list);
+          setFormaPago(list[0]);
+        }
+      }).catch(() => {});
   }, []);
 
   const addArticulo = (art) => {
-    // Si ya está en la lista, aumentar
     const index = lineas.findIndex(l => l.articuloId === art.id);
     if (index > -1) {
       setLineas(l => {
@@ -274,10 +289,14 @@ function NuevaVentaModal({ onClose, onSaved }) {
     if (esMostrador && !nombreMostrador.trim()) { toast('Ingresa el nombre del comprador', 'warning'); return; }
     if (lineas.length === 0) { toast('Agrega al menos un artículo', 'warning'); return; }
 
-    // Validar stock y precios
+    // Validar stock y precios en tiempo real
     for (const l of lineas) {
-      if (parseFloat(l.cantidad) > l.stock) {
-        toast(`Stock insuficiente para ${l.codigo}. Disponible: ${l.stock}`, 'error');
+      // Re-verificar stock actualizado directamente en Firestore
+      const artSnap = await getDoc(doc(db, 'articulos', l.articuloId));
+      const currentStock = artSnap.exists() ? (artSnap.data().stock || 0) : l.stock;
+
+      if (parseFloat(l.cantidad) > currentStock) {
+        toast(`Stock insuficiente para "${l.codigo}". Disponible actualmente: ${currentStock}`, 'error');
         return;
       }
       if ((parseFloat(l.precio) || 0) <= 0) {
@@ -290,6 +309,7 @@ function NuevaVentaModal({ onClose, onSaved }) {
     try {
       const folio = await nextFolio('ventas');
       const batch = writeBatch(db);
+      const userCode = user?.codigo || user?.nombre || user?.email || 'Sistema';
 
       const ventaRef = doc(collection(db, 'ventas'));
       batch.set(ventaRef, {
@@ -298,10 +318,11 @@ function NuevaVentaModal({ onClose, onSaved }) {
         clienteId:     esMostrador ? null : clienteId,
         clienteNombre: nombreFinal,
         esMostrador,
+        formaPago,
         subtotal,
         total: subtotal,
         cancelado: false,
-        creadoPor: user?.email,
+        creadoPor: userCode,
         fechaCreacion: serverTimestamp(),
       });
 
@@ -331,14 +352,14 @@ function NuevaVentaModal({ onClose, onSaved }) {
           descripcion: linea.descripcion,
           cantidad:    -parseFloat(linea.cantidad),
           fecha: Timestamp.fromDate(new Date(fecha + 'T12:00:00')),
-          usuario: user?.email,
-          observaciones: `Venta ${folio} — ${nombreFinal}`,
+          usuario: userCode,
+          observaciones: `Venta ${folio} — ${nombreFinal} (${formaPago})`,
         });
       }
 
       await batch.commit();
 
-      setVentaGuardada({ id: ventaRef.id, folio, fecha: Timestamp.fromDate(new Date(fecha + 'T12:00:00')), clienteNombre: nombreFinal, total: subtotal });
+      setVentaGuardada({ id: ventaRef.id, folio, fecha: Timestamp.fromDate(new Date(fecha + 'T12:00:00')), clienteNombre: nombreFinal, total: subtotal, formaPago });
       setLineasTicket(lineas);
       toast(`Venta ${folio} registrada correctamente`, 'success');
     } catch (err) {
@@ -397,7 +418,6 @@ function NuevaVentaModal({ onClose, onSaved }) {
           <button className="btn-icon" onClick={onClose}><X size={18} /></button>
         </div>
         <div className="modal-body">
-          {/* Encabezado venta */}
           <div className="card" style={{ marginBottom: 20 }}>
             <div className="card-body">
               <div className="form-row">
@@ -424,35 +444,47 @@ function NuevaVentaModal({ onClose, onSaved }) {
                 </div>
               </div>
 
-              {esMostrador ? (
-                <div className="form-group" style={{ marginTop: 12 }}>
-                  <label className="form-label required">Nombre del comprador</label>
-                  <input className="form-control"
-                    value={nombreMostrador}
-                    onChange={e => setNombreMostrador(e.target.value)}
-                    placeholder="Nombre o referencia del comprador..." />
-                </div>
-              ) : (
-                <div className="form-group" style={{ marginTop: 12 }}>
-                  <label className="form-label required">Cliente</label>
-                  <select className="form-control"
-                    value={clienteId}
-                    onChange={e => {
-                      const c = clientes.find(x => x.id === e.target.value);
-                      setClienteId(e.target.value);
-                      setClienteNombre(c?.nombre || '');
-                    }}>
-                    <option value="">Selecciona un cliente...</option>
-                    {clientes.map(c => (
-                      <option key={c.id} value={c.id}>{c.codigo} — {c.nombre}</option>
-                    ))}
+              <div className="form-row" style={{ marginTop: 12 }}>
+                {esMostrador ? (
+                  <div className="form-group">
+                    <label className="form-label required">Nombre del comprador</label>
+                    <input className="form-control"
+                      value={nombreMostrador}
+                      onChange={e => setNombreMostrador(e.target.value)}
+                      placeholder="Nombre o referencia del comprador..." />
+                  </div>
+                ) : (
+                  <div className="form-group">
+                    <label className="form-label required">Cliente</label>
+                    <select className="form-control"
+                      value={clienteId}
+                      onChange={e => {
+                        const c = clientes.find(x => x.id === e.target.value);
+                        setClienteId(e.target.value);
+                        setClienteNombre(c?.nombre || '');
+                      }}>
+                      <option value="">Selecciona un cliente...</option>
+                      {clientes.map(c => (
+                        <option key={c.id} value={c.id}>{c.codigo} — {c.nombre}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div className="form-group">
+                  <label className="form-label required">Forma de Pago</label>
+                  <select
+                    className="form-control"
+                    value={formaPago}
+                    onChange={e => setFormaPago(e.target.value)}
+                  >
+                    {formasPago.map(fp => <option key={fp} value={fp}>{fp}</option>)}
                   </select>
                 </div>
-              )}
+              </div>
             </div>
           </div>
 
-          {/* Buscador de artículos */}
           <div style={{ marginBottom: 16 }}>
             <div className="form-label" style={{ marginBottom: 6 }}>
               Agregar artículo al detalle de venta
@@ -460,7 +492,6 @@ function NuevaVentaModal({ onClose, onSaved }) {
             <ArticuloBuscador onSelect={addArticulo} />
           </div>
 
-          {/* Tabla de líneas */}
           {lineas.length > 0 && (
             <>
               <div className="table-wrapper" style={{ marginBottom: 12 }}>
@@ -550,11 +581,13 @@ function NuevaVentaModal({ onClose, onSaved }) {
   );
 }
 
-/* ─── Modal ver detalle + ticket (con Opción de Cancelar) ───── */
+/* ─── Modal ver detalle + ticket (con Opción de Cancelar y Motivo Obligatorio) ───── */
 function DetalleVentaModal({ venta, onClose, onCancelled }) {
   const [lineas, setLineas] = useState([]);
   const [showTicket, setShowTicket] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [showCancelPrompt, setShowCancelPrompt] = useState(false);
+  const [motivoCancelacion, setMotivoCancelacion] = useState('');
   const { fmt, config } = useConfig();
   const { can, user } = useAuth();
   const { toast } = useToast();
@@ -564,18 +597,24 @@ function DetalleVentaModal({ venta, onClose, onCancelled }) {
       .then(snap => setLineas(snap.docs.map(d => ({ id: d.id, ...d.data() }))));
   }, [venta.id]);
 
-  const handleCancelar = async () => {
-    if (!window.confirm(`¿Seguro que deseas cancelar la venta ${venta.folio}? Esto devolverá los artículos al inventario.`)) return;
+  const handleConfirmarCancelar = async () => {
+    if (!motivoCancelacion.trim()) {
+      toast('Debes ingresar el motivo de cancelación', 'warning');
+      return;
+    }
+
     setCancelling(true);
     try {
       const batch = writeBatch(db);
+      const userCode = user?.codigo || user?.nombre || user?.email || 'Sistema';
 
-      // 1. Marcar venta como cancelada
+      // 1. Marcar venta como cancelada con motivo
       const ventaRef = doc(db, 'ventas', venta.id);
       batch.update(ventaRef, {
         cancelado: true,
+        motivoCancelacion: motivoCancelacion.trim(),
         fechaCancelacion: serverTimestamp(),
-        canceladoPor: user?.email
+        canceladoPor: userCode
       });
 
       // 2. Regresar stock de cada artículo y generar movimiento de entrada
@@ -593,8 +632,8 @@ function DetalleVentaModal({ venta, onClose, onCancelled }) {
           descripcion: linea.descripcion,
           cantidad:    parseFloat(linea.cantidad),
           fecha:       Timestamp.now(),
-          usuario:     user?.email,
-          observaciones: `Cancelación de Venta ${venta.folio}`
+          usuario:     userCode,
+          observaciones: `Cancelación de Venta ${venta.folio} — Motivo: ${motivoCancelacion.trim()}`
         });
       }
 
@@ -621,7 +660,7 @@ function DetalleVentaModal({ venta, onClose, onCancelled }) {
               {venta.cancelado && <span className="badge badge-danger">Cancelado</span>}
             </h3>
             <div style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>
-              {format(fecha, "dd 'de' MMMM yyyy", { locale: es })} — {venta.clienteNombre || 'Mostrador'}
+              {format(fecha, "dd 'de' MMMM yyyy", { locale: es })} — {venta.clienteNombre || 'Mostrador'} ({venta.formaPago || 'Efectivo'})
               {venta.esMostrador && <span className="badge badge-info" style={{ marginLeft: 8 }}>Mostrador</span>}
             </div>
           </div>
@@ -653,20 +692,53 @@ function DetalleVentaModal({ venta, onClose, onCancelled }) {
           </div>
           <div className="totals-box">
             <div className="total-row">
+              <span>Forma de Pago:</span>
+              <span style={{ fontWeight: 600 }}>{venta.formaPago || 'Efectivo'}</span>
+            </div>
+            <div className="total-row">
               <span className="total-main">TOTAL</span>
               <span className="total-main">{fmt(venta.total)}</span>
             </div>
           </div>
-          {venta.cancelado && venta.canceladoPor && (
-            <div style={{ marginTop: 8, fontSize: '0.875rem', color: 'var(--color-danger)' }}>
-              <strong>Cancelado por:</strong> {venta.canceladoPor}
+
+          {venta.cancelado && (
+            <div style={{ marginTop: 12, padding: 12, borderRadius: 8, background: 'var(--color-danger-bg)', color: 'var(--color-danger)' }}>
+              <div><strong>Documento Cancelado por:</strong> {venta.canceladoPor || 'Admin'}</div>
+              <div><strong>Motivo de Cancelación:</strong> {venta.motivoCancelacion || 'No especificado'}</div>
+            </div>
+          )}
+
+          {/* Cuadro emergente de motivo de cancelación */}
+          {showCancelPrompt && (
+            <div style={{
+              marginTop: 16, padding: 16, borderRadius: 8,
+              border: '1px solid var(--color-danger)', background: 'var(--color-surface-2)'
+            }}>
+              <label className="form-label required" style={{ color: 'var(--color-danger)', fontWeight: 700 }}>
+                Motivo de cancelación (Obligatorio)
+              </label>
+              <textarea
+                className="form-control"
+                rows={2}
+                value={motivoCancelacion}
+                onChange={e => setMotivoCancelacion(e.target.value)}
+                placeholder="Ingresa la razón de la cancelación de la venta..."
+              />
+              <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 12 }}>
+                <button className="btn btn-secondary btn-sm" onClick={() => setShowCancelPrompt(false)}>
+                  Atrás
+                </button>
+                <button className="btn btn-danger btn-sm" onClick={handleConfirmarCancelar} disabled={cancelling}>
+                  {cancelling ? <div className="spinner" style={{ width: 14, height: 14 }} /> : 'Confirmar Cancelación'}
+                </button>
+              </div>
             </div>
           )}
         </div>
         <div className="modal-footer">
-          {can('admin') && !venta.cancelado && (
-            <button className="btn btn-danger" onClick={handleCancelar} disabled={cancelling}>
-              {cancelling ? <div className="spinner" style={{ width: 16, height: 16 }} /> : 'Cancelar Venta'}
+          {can('admin') && !venta.cancelado && !showCancelPrompt && (
+            <button className="btn btn-danger" onClick={() => setShowCancelPrompt(true)}>
+              Cancelar Venta
             </button>
           )}
           <button className="btn btn-secondary" onClick={onClose}>Cerrar</button>
@@ -697,6 +769,7 @@ export default function Ventas() {
   const { fmt, config } = useConfig();
   const { can } = useAuth();
   const { toast } = useToast();
+  const location = useLocation();
 
   const [ticketVenta, setTicketVenta] = useState(null);
   const [ticketLineas, setTicketLineas] = useState([]);
@@ -708,11 +781,19 @@ export default function Ventas() {
       collection(db, 'ventas'),
       orderBy('fechaCreacion', 'desc')
     ));
-    setVentas(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+    const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    setVentas(list);
+
+    // Si viene redirigido desde el Buscador Global del Navbar
+    if (location.state?.openId) {
+      const match = list.find(v => v.id === location.state.openId || v.folio === location.state.openId);
+      if (match) setDetalle(match);
+    }
+
     setLoading(false);
   };
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); }, [location.state]);
 
   const handlePrintShortcut = async (v) => {
     setLoadingTicket(true);
@@ -781,6 +862,7 @@ export default function Ventas() {
                   <th>Fecha</th>
                   <th>Cliente</th>
                   <th>Tipo</th>
+                  <th>Forma de Pago</th>
                   <th>Estado</th>
                   <th>Total</th>
                   <th>Acciones</th>
@@ -800,6 +882,9 @@ export default function Ventas() {
                         <span className={`badge ${v.esMostrador ? 'badge-warning' : 'badge-info'}`}>
                           {v.esMostrador ? 'Mostrador' : 'Cliente'}
                         </span>
+                      </td>
+                      <td>
+                        <span className="badge badge-info">{v.formaPago || 'Efectivo'}</span>
                       </td>
                       <td>
                         <span className={`badge ${v.cancelado ? 'badge-danger' : 'badge-success'}`}>

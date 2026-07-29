@@ -3,10 +3,10 @@ import { NavLink, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard, Package, Users, ShoppingCart, Tag, Archive,
   BarChart2, Settings, ChevronLeft, ChevronRight, RefreshCw,
-  BookOpen, Layers, Sliders, Database, TrendingUp
+  BookOpen, Layers, Sliders, Database, UserCog, ShieldCheck, Leaf
 } from 'lucide-react';
 import { useConfig } from '../../contexts/ConfigContext';
-import logoFijo from '../../profe.jpg'; // <-- Importamos tu imagen fija aquí también
+import { useAuth } from '../../contexts/AuthContext';
 
 const NAV = [
   {
@@ -50,12 +50,15 @@ const NAV = [
     label: 'Sistema',
     items: [
       { to: '/configuracion', icon: <Settings size={18} />, label: 'Configuración' },
+      { to: '/usuarios', icon: <UserCog size={18} />, label: 'Usuarios', adminOnly: true },
+      { to: '/permisos', icon: <ShieldCheck size={18} />, label: 'Permisos', adminOnly: true },
     ],
   },
 ];
 
 export default function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose }) {
   const { config } = useConfig();
+  const { can } = useAuth();
   const location = useLocation();
 
   return (
@@ -66,19 +69,33 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose
       <aside className={`sidebar ${collapsed ? 'collapsed' : ''} ${mobileOpen ? 'mobile-open' : ''}`}>
         {/* Encabezado del Logo */}
         <div className="sidebar-logo" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-
-          {/* Cambiado el icono de Layers por tu imagen en tamaño miniatura */}
-          <img
-            src={logoFijo}
-            alt="Logo"
-            style={{
-              width: 28,
-              height: 28,
-              borderRadius: 6,
-              objectFit: 'cover',
-              border: '1px solid var(--color-border)'
-            }}
-          />
+          {config.logoUrl ? (
+            <img
+              src={config.logoUrl}
+              alt="Logo"
+              style={{
+                width: 32,
+                height: 32,
+                borderRadius: 8,
+                objectFit: 'cover',
+                border: '1px solid var(--color-border)',
+                flexShrink: 0,
+              }}
+            />
+          ) : (
+            <div style={{
+              width: 32,
+              height: 32,
+              borderRadius: 8,
+              background: 'linear-gradient(135deg, var(--color-primary), var(--color-primary-dark))',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+            }}>
+              <Leaf size={16} color="#fff" />
+            </div>
+          )}
 
           {!collapsed && (
             <div className="sidebar-logo-text">
@@ -90,26 +107,30 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose
 
         {/* Navegación */}
         <nav className="sidebar-nav">
-          {NAV.map(section => (
-            <div className="nav-section" key={section.label}>
-              {!collapsed && (
-                <div className="nav-section-label">{section.label}</div>
-              )}
-              {section.items.map(item => (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  end={item.to === '/'}
-                  className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
-                  onClick={onMobileClose}
-                  title={collapsed ? item.label : undefined}
-                >
-                  {item.icon}
-                  {!collapsed && <span className="nav-item-text">{item.label}</span>}
-                </NavLink>
-              ))}
-            </div>
-          ))}
+          {NAV.map(section => {
+            const visibleItems = section.items.filter(item => !item.adminOnly || can('admin'));
+            if (visibleItems.length === 0) return null;
+            return (
+              <div className="nav-section" key={section.label}>
+                {!collapsed && (
+                  <div className="nav-section-label">{section.label}</div>
+                )}
+                {visibleItems.map(item => (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    end={item.to === '/'}
+                    className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                    onClick={onMobileClose}
+                    title={collapsed ? item.label : undefined}
+                  >
+                    {item.icon}
+                    {!collapsed && <span className="nav-item-text">{item.label}</span>}
+                  </NavLink>
+                ))}
+              </div>
+            );
+          })}
         </nav>
 
         {/* Footer / Colapsar */}

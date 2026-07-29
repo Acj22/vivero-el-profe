@@ -5,7 +5,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 
 export default function Login() {
-  const [email, setEmail] = useState('');
+  const [codigo, setCodigo] = useState('');
   const [password, setPassword] = useState('');
   const [showPwd, setShowPwd] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -15,26 +15,19 @@ export default function Login() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!email || !password) {
-      toast('Por favor ingresa email y contraseña', 'warning');
+    if (!codigo || !password) {
+      toast('Por favor ingresa tu código de usuario y contraseña', 'warning');
       return;
     }
 
     setLoading(true);
     try {
-      await login(email, password);
+      await login(codigo, password);
       navigate('/');
     }
     catch (err) {
-      console.log("Código de error:", err.code);
-      const msgs = {
-        'auth/user-not-found': 'Usuario no encontrado.',
-        'auth/wrong-password': 'Contraseña incorrecta.',
-        'auth/invalid-email': 'Email inválido.',
-        'auth/too-many-requests': 'Demasiados intentos. Espera un momento.',
-        'auth/invalid-credential': 'Credenciales inválidas.',
-      };
-      toast(msgs[err.code] || 'Error al iniciar sesión.', 'error');
+      console.error(err);
+      toast(err.message || 'Error al iniciar sesión.', 'error');
     } finally {
       setLoading(false);
     }
@@ -145,14 +138,14 @@ export default function Login() {
 
           <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
             <div className="form-group">
-              <label className="form-label required">Correo electrónico</label>
+              <label className="form-label required">Código de usuario</label>
               <input
-                type="email"
+                type="text"
                 className="form-control"
-                placeholder="correo@ejemplo.com"
-                value={email}
-                onChange={e => setEmail(e.target.value)}
-                autoComplete="email"
+                placeholder="Ej: USR001"
+                value={codigo}
+                onChange={e => setCodigo(e.target.value)}
+                autoComplete="username"
               />
             </div>
 

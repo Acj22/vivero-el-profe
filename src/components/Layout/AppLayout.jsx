@@ -16,6 +16,8 @@ const TITLES = {
   '/saldos': 'Saldos Iniciales',
   '/reportes': 'Reportes',
   '/configuracion': 'Configuración',
+  '/usuarios': 'Usuarios del Sistema',
+  '/permisos': 'Permisos por Rol',
   '/': 'Inicio',
 };
 

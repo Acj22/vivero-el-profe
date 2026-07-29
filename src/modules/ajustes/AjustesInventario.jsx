@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { db } from '../../firebase/config';
 import {
-  collection, getDocs, addDoc, doc,
+  collection, getDocs, addDoc, doc, getDoc,
   serverTimestamp, query, orderBy, where,
   Timestamp, writeBatch, increment
 } from 'firebase/firestore';
@@ -29,7 +29,6 @@ function NuevoAjusteModal({ onClose, onSaved }) {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    // Cargar artículos y ordenar en memoria (evita error de índice Firestore)
     getDocs(collection(db, 'articulos'))
       .then(snap => {
         const list = snap.docs
@@ -40,16 +39,12 @@ function NuevoAjusteModal({ onClose, onSaved }) {
       })
       .catch(err => toast('Error al cargar artículos: ' + err.message, 'error'));
 
-    // Cargar motivos del catálogo
     getDocs(collection(db, 'catalogos/motivos_ajuste/items'))
       .then(snap => {
         const list = snap.docs.map(d => d.data().nombre).filter(Boolean);
         setMotivos(list);
-        if (list.length > 0) {
-          setMotivo(list[0]);
-        } else {
-          setMotivo(FALLBACK_MOTIVOS[0]);
-        }
+        if (list.length > 0) setMotivo(list[0]);
+        else setMotivo(FALLBACK_MOTIVOS[0]);
       })
       .catch(() => {
         setMotivos(FALLBACK_MOTIVOS);
@@ -64,14 +59,23 @@ function NuevoAjusteModal({ onClose, onSaved }) {
 
   const handleGuardar = async () => {
     if (!articuloId) { toast('Selecciona un artículo', 'warning'); return; }
-    if (!cantidad || parseFloat(cantidad) <= 0) { toast('Ingresa una cantidad válida', 'warning'); return; }
+    const cantNum = parseFloat(cantidad);
+    if (!cantidad || cantNum <= 0) { toast('Ingresa una cantidad válida', 'warning'); return; }
+
+    // Validar que en una SALIDA no deje el inventario en negativo
+    if (tipoAjuste === 'salida') {
+      const artSnap = await getDoc(doc(db, 'articulos', articuloId));
+      const currentStock = artSnap.exists() ? (artSnap.data().stock || 0) : (articuloSel?.stock || 0);
+      if (currentStock - cantNum < 0) {
+        toast(`No se puede realizar la salida: El stock del artículo quedarían en negativo (${currentStock - cantNum}). Stock disponible: ${currentStock}.`, 'error');
+        return;
+      }
+    }
 
     setLoading(true);
     try {
-      const delta = tipoAjuste === 'entrada'
-        ? parseFloat(cantidad)
-        : -parseFloat(cantidad);
-
+      const userCode = user?.codigo || user?.nombre || user?.email || 'Sistema';
+      const delta = tipoAjuste === 'entrada' ? cantNum : -cantNum;
       const batch = writeBatch(db);
 
       // Actualizar stock
@@ -87,7 +91,7 @@ function NuevoAjusteModal({ onClose, onSaved }) {
         descripcion: articuloSel?.descripcion,
         cantidad:    delta,
         fecha:       Timestamp.now(),
-        usuario:     user?.email,
+        usuario:     userCode,
         observaciones: `${tipoAjuste === 'entrada' ? 'Entrada' : 'Salida'} por ajuste — ${motivo}. ${observaciones}`,
       });
 
@@ -98,10 +102,10 @@ function NuevoAjusteModal({ onClose, onSaved }) {
         codigo:      articuloSel?.codigo,
         descripcion: articuloSel?.descripcion,
         tipoAjuste,
-        cantidad:    parseFloat(cantidad),
+        cantidad:    cantNum,
         motivo,
         observaciones,
-        usuario:     user?.email,
+        usuario:     userCode,
         fecha:       Timestamp.now(),
         fechaCreacion: serverTimestamp(),
       });

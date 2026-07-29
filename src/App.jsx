@@ -25,6 +25,8 @@ import AjustesInventario from './modules/ajustes/AjustesInventario';
 import SaldosIniciales from './modules/saldos/SaldosIniciales';
 import Reportes from './modules/reportes/Reportes';
 import Configuracion from './modules/configuracion/Configuracion';
+import Usuarios from './modules/usuarios/Usuarios';
+import Permisos from './modules/usuarios/Permisos';
 
 export default function App() {
   return (
@@ -59,6 +61,8 @@ export default function App() {
                   <Route path="saldos" element={<SaldosIniciales />} />
                   <Route path="reportes" element={<Reportes />} />
                   <Route path="configuracion" element={<Configuracion />} />
+                  <Route path="usuarios" element={<Usuarios />} />
+                  <Route path="permisos" element={<Permisos />} />
                 </Route>
 
                 {/* Redirección por defecto */}

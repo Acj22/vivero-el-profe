@@ -8,11 +8,11 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, Legend, PieChart, Pie, Cell
 } from 'recharts';
-import { BarChart2, TrendingUp, ShoppingCart, Package, DollarSign } from 'lucide-react';
-import { format, startOfWeek, startOfMonth, startOfYear, subDays } from 'date-fns';
+import { BarChart2, TrendingUp, ShoppingCart, Package, DollarSign, CreditCard } from 'lucide-react';
+import { format, startOfWeek, startOfMonth, startOfYear } from 'date-fns';
 import { es } from 'date-fns/locale';
 
-const COLORS = ['#2E7D32','#FF8F00','#0277BD','#6A1B9A','#E65100','#00838F'];
+const COLORS = ['#2E7D32','#FF8F00','#0277BD','#6A1B9A','#E65100','#00838F','#D32F2F'];
 
 const PERIODOS = [
   { k: 'hoy',    l: 'Hoy' },
@@ -48,8 +48,8 @@ export default function Reportes() {
         getDocs(query(collection(db, 'compras'), where('fecha', '>=', desde), orderBy('fecha', 'asc'))),
         getDocs(query(collection(db, 'articulos'), orderBy('codigo'))),
       ]);
-      setVentas(vSnap.docs.map(d => ({ id: d.id, ...d.data() })));
-      setCompras(cSnap.docs.map(d => ({ id: d.id, ...d.data() })));
+      setVentas(vSnap.docs.map(d => ({ id: d.id, ...d.data() })).filter(v => !v.cancelado));
+      setCompras(cSnap.docs.map(d => ({ id: d.id, ...d.data() })).filter(c => !c.cancelado));
       setArticulos(aSnap.docs.map(d => ({ id: d.id, ...d.data() })));
       setLoading(false);
     };
@@ -76,6 +76,21 @@ export default function Reportes() {
   const utilidad     = totalVentas - totalCompras;
   const margen       = totalVentas > 0 ? ((utilidad / totalVentas) * 100).toFixed(1) : '0.0';
 
+  // Formas de pago agrupadas
+  const ventasPorFP = ventas.reduce((acc, v) => {
+    const fp = v.formaPago || 'Efectivo';
+    acc[fp] = (acc[fp] || 0) + (v.total || 0);
+    return acc;
+  }, {});
+  const chartFPVentas = Object.entries(ventasPorFP).map(([name, value]) => ({ name, value: parseFloat(value.toFixed(2)) }));
+
+  const comprasPorFP = compras.reduce((acc, c) => {
+    const fp = c.formaPago || 'Efectivo';
+    acc[fp] = (acc[fp] || 0) + (c.total || 0);
+    return acc;
+  }, {});
+  const chartFPCompras = Object.entries(comprasPorFP).map(([name, value]) => ({ name, value: parseFloat(value.toFixed(2)) }));
+
   // Inventario por grupo para pie chart
   const porGrupo = articulos.reduce((acc, a) => {
     const g = a.grupo || 'Sin grupo';
@@ -90,7 +105,7 @@ export default function Reportes() {
       <div className="page-header">
         <div>
           <h1 className="page-title">Reportes</h1>
-          <p className="page-subtitle">Análisis de ventas, compras e inventario</p>
+          <p className="page-subtitle">Análisis de ventas, compras, inventario y formas de pago</p>
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
           <span style={{ fontSize: '0.875rem', color: 'var(--color-text-muted)' }}>Período:</span>
@@ -104,10 +119,11 @@ export default function Reportes() {
       {/* Tabs */}
       <div className="tabs">
         {[
-          { k: 'ventas',    l: 'Ventas',     icon: <TrendingUp size={14} /> },
-          { k: 'compras',   l: 'Compras',    icon: <ShoppingCart size={14} /> },
-          { k: 'inventario',l: 'Inventario', icon: <Package size={14} /> },
-          { k: 'utilidades',l: 'Utilidades', icon: <DollarSign size={14} /> },
+          { k: 'ventas',     l: 'Ventas',         icon: <TrendingUp size={14} /> },
+          { k: 'compras',    l: 'Compras',        icon: <ShoppingCart size={14} /> },
+          { k: 'formas_pago',l: 'Formas de Pago', icon: <CreditCard size={14} /> },
+          { k: 'inventario', l: 'Inventario',     icon: <Package size={14} /> },
+          { k: 'utilidades', l: 'Utilidades',     icon: <DollarSign size={14} /> },
         ].map(t => (
           <button key={t.k} className={`tab ${tab === t.k ? 'active' : ''}`}
             onClick={() => setTab(t.k)}>
@@ -118,262 +134,189 @@ export default function Reportes() {
 
       {loading ? (
         <div style={{ display: 'flex', justifyContent: 'center', padding: 60 }}>
-          <div className="spinner" style={{ width: 40, height: 40 }} />
+          <div className="spinner" style={{ width: 36, height: 36 }} />
         </div>
       ) : (
         <>
-          {/* ─── VENTAS ─── */}
           {tab === 'ventas' && (
             <div>
-              <div className="kpi-grid" style={{ marginBottom: 20 }}>
-                <div className="kpi-card">
-                  <div className="kpi-icon green"><TrendingUp size={22} /></div>
-                  <div>
-                    <div className="kpi-value" style={{ fontSize: '1.3rem' }}>{fmt(totalVentas)}</div>
-                    <div className="kpi-label">Total Ventas</div>
+              <div className="metrics-grid" style={{ marginBottom: 24 }}>
+                <div className="metric-card">
+                  <div className="metric-header">
+                    <span className="metric-title">Total Ventas</span>
+                    <div className="metric-icon" style={{ background: 'var(--color-primary-bg)', color: 'var(--color-primary)' }}><TrendingUp size={20} /></div>
                   </div>
-                </div>
-                <div className="kpi-card">
-                  <div className="kpi-icon blue"><BarChart2 size={22} /></div>
-                  <div>
-                    <div className="kpi-value">{ventas.length}</div>
-                    <div className="kpi-label">Número de ventas</div>
-                  </div>
-                </div>
-                <div className="kpi-card">
-                  <div className="kpi-icon amber"><DollarSign size={22} /></div>
-                  <div>
-                    <div className="kpi-value" style={{ fontSize: '1.3rem' }}>
-                      {ventas.length > 0 ? fmt(totalVentas / ventas.length) : fmt(0)}
-                    </div>
-                    <div className="kpi-label">Promedio por venta</div>
-                  </div>
+                  <div className="metric-value" style={{ color: 'var(--color-primary)' }}>{fmt(totalVentas)}</div>
+                  <div className="metric-footer"><span>{ventas.length} transacciones registradas</span></div>
                 </div>
               </div>
 
-              <div className="card">
-                <div className="card-header"><span className="card-title">Ventas por día</span></div>
-                <div className="card-body" style={{ height: 300 }}>
-                  {chartVentas.length === 0 ? (
-                    <div className="empty-state">Sin datos en el período seleccionado</div>
-                  ) : (
-                    <ResponsiveContainer width="100%" height="100%">
+              <div className="card" style={{ padding: 20 }}>
+                <h3 className="card-title" style={{ marginBottom: 20 }}>Ventas por Día</h3>
+                {chartVentas.length === 0 ? <p>No hay datos de ventas en este período.</p> : (
+                  <div style={{ width: '100%', height: 300 }}>
+                    <ResponsiveContainer>
                       <BarChart data={chartVentas}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
-                        <XAxis dataKey="dia" tick={{ fontSize: 12, fill: 'var(--color-text-muted)' }} />
-                        <YAxis tick={{ fontSize: 12, fill: 'var(--color-text-muted)' }} tickFormatter={v => `$${v}`} />
-                        <Tooltip
-                          formatter={(v) => [fmt(v), 'Ventas']}
-                          contentStyle={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 8 }}
-                        />
-                        <Bar dataKey="total" fill="#2E7D32" radius={[4,4,0,0]} name="Ventas" />
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis dataKey="dia" />
+                        <YAxis />
+                        <Tooltip formatter={(v) => fmt(v)} />
+                        <Bar dataKey="total" fill="var(--color-primary)" radius={[4, 4, 0, 0]} />
                       </BarChart>
                     </ResponsiveContainer>
-                  )}
-                </div>
-              </div>
-
-              {/* Tabla detalle ventas */}
-              <div className="card" style={{ marginTop: 16 }}>
-                <div className="card-header"><span className="card-title">Detalle de ventas</span></div>
-                <div className="table-wrapper">
-                  <table>
-                    <thead>
-                      <tr><th>Folio</th><th>Fecha</th><th>Cliente</th><th>Total</th></tr>
-                    </thead>
-                    <tbody>
-                      {ventas.slice().reverse().map(v => {
-                        const fecha = v.fecha?.toDate ? v.fecha.toDate() : new Date();
-                        return (
-                          <tr key={v.id}>
-                            <td style={{ fontFamily: 'monospace', fontWeight: 700, color: 'var(--color-primary)' }}>
-                              {v.folio}
-                            </td>
-                            <td style={{ fontSize: '0.875rem' }}>{format(fecha, 'dd/MM/yyyy')}</td>
-                            <td>{v.clienteNombre || 'Mostrador'}</td>
-                            <td style={{ fontWeight: 700, color: 'var(--color-success)' }}>{fmt(v.total)}</td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                  {ventas.length === 0 && (
-                    <div className="empty-state" style={{ padding: '40px 24px' }}>
-                      Sin ventas en el período seleccionado
-                    </div>
-                  )}
-                </div>
+                  </div>
+                )}
               </div>
             </div>
           )}
 
-          {/* ─── COMPRAS ─── */}
           {tab === 'compras' && (
             <div>
-              <div className="kpi-grid" style={{ marginBottom: 20 }}>
-                <div className="kpi-card">
-                  <div className="kpi-icon amber"><ShoppingCart size={22} /></div>
-                  <div>
-                    <div className="kpi-value" style={{ fontSize: '1.3rem' }}>{fmt(totalCompras)}</div>
-                    <div className="kpi-label">Total Compras</div>
+              <div className="metrics-grid" style={{ marginBottom: 24 }}>
+                <div className="metric-card">
+                  <div className="metric-header">
+                    <span className="metric-title">Total Compras</span>
+                    <div className="metric-icon" style={{ background: 'rgba(255,143,0,.15)', color: 'var(--color-accent)' }}><ShoppingCart size={20} /></div>
                   </div>
-                </div>
-                <div className="kpi-card">
-                  <div className="kpi-icon blue"><BarChart2 size={22} /></div>
-                  <div>
-                    <div className="kpi-value">{compras.length}</div>
-                    <div className="kpi-label">Número de compras</div>
-                  </div>
+                  <div className="metric-value" style={{ color: 'var(--color-accent)' }}>{fmt(totalCompras)}</div>
+                  <div className="metric-footer"><span>{compras.length} compras a proveedores</span></div>
                 </div>
               </div>
 
-              <div className="card">
-                <div className="card-header"><span className="card-title">Compras por día</span></div>
-                <div className="card-body" style={{ height: 300 }}>
-                  {chartCompras.length === 0 ? (
-                    <div className="empty-state">Sin datos en el período seleccionado</div>
-                  ) : (
-                    <ResponsiveContainer width="100%" height="100%">
+              <div className="card" style={{ padding: 20 }}>
+                <h3 className="card-title" style={{ marginBottom: 20 }}>Compras por Día</h3>
+                {chartCompras.length === 0 ? <p>No hay datos de compras en este período.</p> : (
+                  <div style={{ width: '100%', height: 300 }}>
+                    <ResponsiveContainer>
                       <BarChart data={chartCompras}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
-                        <XAxis dataKey="dia" tick={{ fontSize: 12, fill: 'var(--color-text-muted)' }} />
-                        <YAxis tick={{ fontSize: 12, fill: 'var(--color-text-muted)' }} tickFormatter={v => `$${v}`} />
-                        <Tooltip
-                          formatter={(v) => [fmt(v), 'Compras']}
-                          contentStyle={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 8 }}
-                        />
-                        <Bar dataKey="total" fill="#FF8F00" radius={[4,4,0,0]} />
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis dataKey="dia" />
+                        <YAxis />
+                        <Tooltip formatter={(v) => fmt(v)} />
+                        <Bar dataKey="total" fill="var(--color-accent)" radius={[4, 4, 0, 0]} />
                       </BarChart>
                     </ResponsiveContainer>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {tab === 'formas_pago' && (
+            <div>
+              <div className="form-row-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20 }}>
+                <div className="card" style={{ padding: 20 }}>
+                  <h3 className="card-title" style={{ marginBottom: 16 }}>Ventas por Forma de Pago</h3>
+                  {chartFPVentas.length === 0 ? <p>No hay ventas en este período.</p> : (
+                    <>
+                      <div style={{ width: '100%', height: 240 }}>
+                        <ResponsiveContainer>
+                          <PieChart>
+                            <Pie data={chartFPVentas} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={80} label>
+                              {chartFPVentas.map((entry, index) => (
+                                <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
+                              ))}
+                            </Pie>
+                            <Tooltip formatter={(v) => fmt(v)} />
+                            <Legend />
+                          </PieChart>
+                        </ResponsiveContainer>
+                      </div>
+                      <table className="detail-table" style={{ marginTop: 16 }}>
+                        <thead>
+                          <tr><th>Forma de Pago</th><th>Monto Acumulado</th></tr>
+                        </thead>
+                        <tbody>
+                          {chartFPVentas.map((item, idx) => (
+                            <tr key={idx}>
+                              <td>
+                                <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: '50%', background: COLORS[idx % COLORS.length], marginRight: 8 }} />
+                                {item.name}
+                              </td>
+                              <td style={{ fontWeight: 700 }}>{fmt(item.value)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </>
+                  )}
+                </div>
+
+                <div className="card" style={{ padding: 20 }}>
+                  <h3 className="card-title" style={{ marginBottom: 16 }}>Compras por Forma de Pago</h3>
+                  {chartFPCompras.length === 0 ? <p>No hay compras en este período.</p> : (
+                    <>
+                      <div style={{ width: '100%', height: 240 }}>
+                        <ResponsiveContainer>
+                          <PieChart>
+                            <Pie data={chartFPCompras} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={80} label>
+                              {chartFPCompras.map((entry, index) => (
+                                <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
+                              ))}
+                            </Pie>
+                            <Tooltip formatter={(v) => fmt(v)} />
+                            <Legend />
+                          </PieChart>
+                        </ResponsiveContainer>
+                      </div>
+                      <table className="detail-table" style={{ marginTop: 16 }}>
+                        <thead>
+                          <tr><th>Forma de Pago</th><th>Monto Acumulado</th></tr>
+                        </thead>
+                        <tbody>
+                          {chartFPCompras.map((item, idx) => (
+                            <tr key={idx}>
+                              <td>
+                                <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: '50%', background: COLORS[idx % COLORS.length], marginRight: 8 }} />
+                                {item.name}
+                              </td>
+                              <td style={{ fontWeight: 700 }}>{fmt(item.value)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </>
                   )}
                 </div>
               </div>
             </div>
           )}
 
-          {/* ─── INVENTARIO ─── */}
           {tab === 'inventario' && (
-            <div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20 }}>
-                <div className="card">
-                  <div className="card-header"><span className="card-title">Valor por grupo</span></div>
-                  <div className="card-body" style={{ height: 300 }}>
-                    {pieData.length === 0 ? (
-                      <div className="empty-state">Sin datos</div>
-                    ) : (
-                      <ResponsiveContainer width="100%" height="100%">
-                        <PieChart>
-                          <Pie data={pieData} cx="50%" cy="50%" outerRadius={100}
-                            dataKey="value" label={({ name, percent }) => `${name} ${(percent * 100).toFixed(0)}%`}
-                            labelLine={false}>
-                            {pieData.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
-                          </Pie>
-                          <Tooltip formatter={v => [fmt(v), 'Valor']} />
-                        </PieChart>
-                      </ResponsiveContainer>
-                    )}
-                  </div>
-                </div>
-
-                <div className="card">
-                  <div className="card-header"><span className="card-title">Productos críticos</span></div>
-                  <div className="card-body" style={{ padding: '8px 0' }}>
-                    {articulos
-                      .filter(a => a.activo !== false && (a.stock || 0) <= (a.stockMinimo || 5))
-                      .sort((a, b) => (a.stock || 0) - (b.stock || 0))
-                      .map(a => (
-                        <div key={a.id} style={{
-                          display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                          padding: '8px 20px', borderBottom: '1px solid var(--color-border-light)',
-                        }}>
-                          <div>
-                            <div style={{ fontWeight: 700, fontFamily: 'monospace', color: 'var(--color-primary)', fontSize: '0.875rem' }}>
-                              {a.codigo}
-                            </div>
-                            <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>
-                              {a.nombre || a.descripcion}
-                            </div>
-                          </div>
-                          <span className={`badge ${(a.stock || 0) === 0 ? 'badge-danger' : 'badge-warning'}`}>
-                            {a.stock || 0} pz
-                          </span>
-                        </div>
-                      ))
-                    }
-                    {articulos.filter(a => a.activo !== false && (a.stock || 0) <= (a.stockMinimo || 5)).length === 0 && (
-                      <div style={{ padding: '20px', textAlign: 'center', color: 'var(--color-success)', fontWeight: 600 }}>
-                        ✓ No hay productos críticos
-                      </div>
-                    )}
-                  </div>
-                </div>
+            <div className="card" style={{ padding: 20 }}>
+              <h3 className="card-title" style={{ marginBottom: 20 }}>Valor del Inventario por Grupo</h3>
+              <div style={{ width: '100%', height: 320 }}>
+                <ResponsiveContainer>
+                  <PieChart>
+                    <Pie data={pieData} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={100} label>
+                      {pieData.map((entry, index) => (
+                        <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
+                      ))}
+                    </Pie>
+                    <Tooltip formatter={(v) => fmt(v)} />
+                    <Legend />
+                  </PieChart>
+                </ResponsiveContainer>
               </div>
             </div>
           )}
 
-          {/* ─── UTILIDADES ─── */}
           {tab === 'utilidades' && (
-            <div>
-              <div className="kpi-grid" style={{ marginBottom: 20 }}>
-                <div className="kpi-card">
-                  <div className="kpi-icon green"><TrendingUp size={22} /></div>
-                  <div>
-                    <div className="kpi-value" style={{ fontSize: '1.1rem' }}>{fmt(totalVentas)}</div>
-                    <div className="kpi-label">Ingresos (Ventas)</div>
-                  </div>
-                </div>
-                <div className="kpi-card">
-                  <div className="kpi-icon amber"><ShoppingCart size={22} /></div>
-                  <div>
-                    <div className="kpi-value" style={{ fontSize: '1.1rem' }}>{fmt(totalCompras)}</div>
-                    <div className="kpi-label">Egresos (Compras)</div>
-                  </div>
-                </div>
-                <div className="kpi-card">
-                  <div className={`kpi-icon ${utilidad >= 0 ? 'green' : 'red'}`}>
-                    <DollarSign size={22} />
-                  </div>
-                  <div>
-                    <div className="kpi-value" style={{ fontSize: '1.1rem', color: utilidad >= 0 ? 'var(--color-success)' : 'var(--color-danger)' }}>
-                      {fmt(utilidad)}
-                    </div>
-                    <div className="kpi-label">Utilidad</div>
-                  </div>
-                </div>
-                <div className="kpi-card">
-                  <div className="kpi-icon blue"><BarChart2 size={22} /></div>
-                  <div>
-                    <div className="kpi-value" style={{ color: parseFloat(margen) >= 0 ? 'var(--color-success)' : 'var(--color-danger)' }}>
-                      {margen}%
-                    </div>
-                    <div className="kpi-label">Margen de ganancia</div>
-                  </div>
-                </div>
+            <div className="metrics-grid">
+              <div className="metric-card">
+                <div className="metric-title">Ingresos (Ventas)</div>
+                <div className="metric-value" style={{ color: 'var(--color-primary)' }}>{fmt(totalVentas)}</div>
               </div>
-
-              <div className="card">
-                <div className="card-header"><span className="card-title">Estado de Resultados</span></div>
-                <div className="card-body">
-                  <table style={{ width: '100%', fontSize: '0.9rem' }}>
-                    <tbody>
-                      {[
-                        { label: 'Ventas totales',      value: totalVentas,  bold: false, color: 'var(--color-success)' },
-                        { label: 'Costo de compras',    value: -totalCompras, bold: false, color: 'var(--color-danger)' },
-                        { label: 'UTILIDAD BRUTA',      value: utilidad,     bold: true, color: utilidad >= 0 ? 'var(--color-success)' : 'var(--color-danger)' },
-                        { label: `MARGEN (${margen}%)`, value: null,         bold: true, color: 'var(--color-text)' },
-                      ].map((row, i) => (
-                        <tr key={i} style={{ borderBottom: '1px solid var(--color-border-light)' }}>
-                          <td style={{ padding: '12px 8px', fontWeight: row.bold ? 800 : 400 }}>
-                            {row.label}
-                          </td>
-                          <td style={{ padding: '12px 8px', textAlign: 'right', fontWeight: row.bold ? 800 : 600, color: row.color }}>
-                            {row.value !== null ? fmt(Math.abs(row.value)) : `${margen}%`}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+              <div className="metric-card">
+                <div className="metric-title">Egresos (Compras)</div>
+                <div className="metric-value" style={{ color: 'var(--color-accent)' }}>{fmt(totalCompras)}</div>
+              </div>
+              <div className="metric-card">
+                <div className="metric-title">Utilidad Bruta</div>
+                <div className="metric-value" style={{ color: utilidad >= 0 ? 'var(--color-success)' : 'var(--color-danger)' }}>
+                  {fmt(utilidad)}
                 </div>
+                <div className="metric-footer"><span>Margen: {margen}%</span></div>
               </div>
             </div>
           )}

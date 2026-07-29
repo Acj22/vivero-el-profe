@@ -82,7 +82,7 @@ function SaldoManualModal({ onClose, onSaved }) {
           descripcion:  linea.descripcion,
           cantidad,
           costoPromedio: costo,
-          usuario:      user?.email,
+          usuario:      user?.codigo || user?.email || 'Sistema',
           fecha:        Timestamp.now(),
           fechaCreacion: serverTimestamp(),
         });
@@ -96,7 +96,7 @@ function SaldoManualModal({ onClose, onSaved }) {
           descripcion: linea.descripcion,
           cantidad,
           fecha:       Timestamp.now(),
-          usuario:     user?.email,
+          usuario:     user?.codigo || user?.email || 'Sistema',
           observaciones: 'Carga de saldo inicial',
         });
       }
@@ -273,7 +273,7 @@ function ImportarSaldoModal({ onClose, onSaved }) {
           descripcion:  art.nombre || art.descripcion,
           cantidad,
           costoPromedio: costo,
-          usuario:      user?.email,
+          usuario:      user?.codigo || user?.email || 'Sistema',
           fecha:        Timestamp.now(),
           fechaCreacion: serverTimestamp(),
         });
@@ -286,7 +286,7 @@ function ImportarSaldoModal({ onClose, onSaved }) {
           descripcion: art.nombre || art.descripcion,
           cantidad,
           fecha:       Timestamp.now(),
-          usuario:     user?.email,
+          usuario:     user?.codigo || user?.email || 'Sistema',
           observaciones: 'Importación de saldo inicial',
         });
 

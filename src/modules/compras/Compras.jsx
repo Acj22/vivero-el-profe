@@ -1,21 +1,24 @@
 import { useState, useEffect } from 'react';
 import { db } from '../../firebase/config';
 import {
-  collection, getDocs, addDoc, updateDoc, doc,
+  collection, getDocs, addDoc, updateDoc, doc, getDoc,
   serverTimestamp, query, orderBy, where, Timestamp,
   writeBatch, increment
 } from 'firebase/firestore';
+import { useLocation } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { useConfig } from '../../contexts/ConfigContext';
 import { nextFolio } from '../../utils/firestore';
 import {
-  Plus, Search, X, ShoppingCart, Trash2, Eye, Check
+  Plus, Search, X, ShoppingCart, Trash2, Eye, Check, AlertTriangle
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
 
-/* ─── Buscador de artículos (Optimizado y fuera de la tabla) ─── */
+const FALLBACK_FORMAS_PAGO = ['Efectivo', 'Transferencia', 'Tarjeta', 'Crédito'];
+
+/* ─── Buscador de artículos ─────────────────────────────── */
 function ArticuloBuscador({ onSelect }) {
   const [q, setQ] = useState('');
   const [results, setResults] = useState([]);
@@ -100,26 +103,35 @@ function NuevaCompraModal({ onClose, onSaved }) {
   const { fmt } = useConfig();
 
   const [proveedores, setProveedores] = useState([]);
-  const [proveedor, setProveedor] = useState('');
+  const [formasPago, setFormasPago]   = useState(FALLBACK_FORMAS_PAGO);
+  const [formaPago, setFormaPago]     = useState(FALLBACK_FORMAS_PAGO[0]);
+  const [proveedor, setProveedor]     = useState('');
   const [proveedorId, setProveedorId] = useState('');
   const [comentarios, setComentarios] = useState('');
-  const [fecha, setFecha] = useState(format(new Date(), 'yyyy-MM-dd'));
-  const [lineas, setLineas] = useState([]);
-  const [loading, setLoading] = useState(false);
+  const [fecha, setFecha]             = useState(format(new Date(), 'yyyy-MM-dd'));
+  const [lineas, setLineas]           = useState([]);
+  const [loading, setLoading]         = useState(false);
 
   useEffect(() => {
-    getDocs(query(collection(db, 'socios'),
-      where('activo', '!=', false)
-    )).then(snap => {
-      const provs = snap.docs
-        .map(d => ({ id: d.id, ...d.data() }))
-        .filter(s => s.tipo === 'proveedor' || s.tipo === 'ambos');
-      setProveedores(provs);
-    });
+    getDocs(query(collection(db, 'socios'), where('activo', '!=', false)))
+      .then(snap => {
+        const provs = snap.docs
+          .map(d => ({ id: d.id, ...d.data() }))
+          .filter(s => s.tipo === 'proveedor' || s.tipo === 'ambos');
+        setProveedores(provs);
+      });
+
+    getDocs(collection(db, 'catalogos/formas_pago/items'))
+      .then(snap => {
+        const list = snap.docs.map(d => d.data().nombre).filter(Boolean);
+        if (list.length > 0) {
+          setFormasPago(list);
+          setFormaPago(list[0]);
+        }
+      }).catch(() => {});
   }, []);
 
   const addArticulo = (art) => {
-    // Si ya existe en el detalle, aumentar cantidad
     const index = lineas.findIndex(l => l.articuloId === art.id);
     if (index > -1) {
       setLineas(l => {
@@ -141,8 +153,7 @@ function NuevaCompraModal({ onClose, onSaved }) {
     }
   };
 
-  const removeLinea = (i) =>
-    setLineas(l => l.filter((_, idx) => idx !== i));
+  const removeLinea = (i) => setLineas(l => l.filter((_, idx) => idx !== i));
 
   const updateLinea = (i, field, value) => {
     setLineas(l => {
@@ -164,7 +175,6 @@ function NuevaCompraModal({ onClose, onSaved }) {
       toast('Completa todas las cantidades y costos de las líneas', 'warning');
       return;
     }
-    // Evitar costos de 0
     if (lineas.some(l => (parseFloat(l.costo) || 0) <= 0)) {
       toast('No se permiten líneas de compra con costo de 0 o menor', 'warning');
       return;
@@ -174,23 +184,23 @@ function NuevaCompraModal({ onClose, onSaved }) {
     try {
       const folio = await nextFolio('compras');
       const batch = writeBatch(db);
+      const userCode = user?.codigo || user?.nombre || user?.email || 'Sistema';
 
-      // Encabezado
       const compraRef = doc(collection(db, 'compras'));
       batch.set(compraRef, {
         folio,
         fecha: Timestamp.fromDate(new Date(fecha + 'T12:00:00')),
         proveedorId,
         proveedorNombre: proveedor,
+        formaPago,
         comentarios,
         subtotal,
         total: subtotal,
         cancelado: false,
-        creadoPor: user?.email,
+        creadoPor: userCode,
         fechaCreacion: serverTimestamp(),
       });
 
-      // Líneas + actualizar stock
       for (const linea of lineas) {
         const lineaRef = doc(collection(db, `compras/${compraRef.id}/detalle`));
         batch.set(lineaRef, {
@@ -202,11 +212,9 @@ function NuevaCompraModal({ onClose, onSaved }) {
           total:       linea.total,
         });
 
-        // Incrementar stock
         const artRef = doc(db, 'articulos', linea.articuloId);
         batch.update(artRef, { stock: increment(parseFloat(linea.cantidad)), precioCompra: parseFloat(linea.costo) });
 
-        // Movimiento de inventario
         const movRef = doc(collection(db, 'movimientos'));
         batch.set(movRef, {
           tipo: 'Compra',
@@ -217,8 +225,8 @@ function NuevaCompraModal({ onClose, onSaved }) {
           descripcion: linea.descripcion,
           cantidad:    parseFloat(linea.cantidad),
           fecha: Timestamp.fromDate(new Date(fecha + 'T12:00:00')),
-          usuario: user?.email,
-          observaciones: `Compra ${folio} — ${proveedor}`,
+          usuario: userCode,
+          observaciones: `Compra ${folio} — ${proveedor} (${formaPago})`,
         });
       }
 
@@ -241,10 +249,9 @@ function NuevaCompraModal({ onClose, onSaved }) {
           <button className="btn-icon" onClick={onClose}><X size={18} /></button>
         </div>
         <div className="modal-body">
-          {/* Encabezado */}
           <div className="card" style={{ marginBottom: 20 }}>
             <div className="card-body">
-              <div className="form-row-3">
+              <div className="form-row">
                 <div className="form-group">
                   <label className="form-label required">Proveedor</label>
                   <select
@@ -268,24 +275,35 @@ function NuevaCompraModal({ onClose, onSaved }) {
                     value={fecha}
                     onChange={e => setFecha(e.target.value)} />
                 </div>
+              </div>
+
+              <div className="form-row" style={{ marginTop: 12 }}>
+                <div className="form-group">
+                  <label className="form-label required">Forma de Pago</label>
+                  <select
+                    className="form-control"
+                    value={formaPago}
+                    onChange={e => setFormaPago(e.target.value)}
+                  >
+                    {formasPago.map(fp => <option key={fp} value={fp}>{fp}</option>)}
+                  </select>
+                </div>
                 <div className="form-group">
                   <label className="form-label">Comentarios</label>
                   <input className="form-control"
                     value={comentarios}
                     onChange={e => setComentarios(e.target.value)}
-                    placeholder="Referencia, factura, etc." />
+                    placeholder="Referencia, número de factura, etc." />
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Buscador de artículos fuera de la tabla */}
           <div style={{ marginBottom: 16 }}>
             <label className="form-label" style={{ marginBottom: 6 }}>Agregar artículo a la compra</label>
             <ArticuloBuscador onSelect={addArticulo} />
           </div>
 
-          {/* Detalle */}
           {lineas.length > 0 && (
             <>
               <div className="table-wrapper" style={{ marginBottom: 12 }}>
@@ -348,7 +366,6 @@ function NuevaCompraModal({ onClose, onSaved }) {
                 </table>
               </div>
 
-              {/* Totales */}
               <div className="totals-box">
                 <div className="total-row">
                   <span>Subtotal</span>
@@ -376,10 +393,12 @@ function NuevaCompraModal({ onClose, onSaved }) {
   );
 }
 
-/* ─── Modal detalle compra (con Opción de Cancelar) ────────── */
+/* ─── Modal detalle compra (con Opción de Cancelar y Motivo Obligatorio) ─── */
 function DetalleCompraModal({ compra, onClose, onCancelled }) {
   const [lineas, setLineas] = useState([]);
   const [cancelling, setCancelling] = useState(false);
+  const [showCancelPrompt, setShowCancelPrompt] = useState(false);
+  const [motivoCancelacion, setMotivoCancelacion] = useState('');
   const { fmt } = useConfig();
   const { can, user } = useAuth();
   const { toast } = useToast();
@@ -389,21 +408,42 @@ function DetalleCompraModal({ compra, onClose, onCancelled }) {
       .then(snap => setLineas(snap.docs.map(d => ({ id: d.id, ...d.data() }))));
   }, [compra.id]);
 
-  const handleCancelar = async () => {
-    if (!window.confirm(`¿Seguro que deseas cancelar la compra ${compra.folio}? Esto restará los artículos del inventario.`)) return;
+  const handleConfirmarCancelar = async () => {
+    if (!motivoCancelacion.trim()) {
+      toast('Debes ingresar el motivo de cancelación', 'warning');
+      return;
+    }
+
     setCancelling(true);
     try {
+      const userCode = user?.codigo || user?.nombre || user?.email || 'Sistema';
+
+      // 1. Validar que no deje el stock en negativo
+      for (const linea of lineas) {
+        const artSnap = await getDoc(doc(db, 'articulos', linea.articuloId));
+        if (artSnap.exists()) {
+          const currentStock = artSnap.data().stock || 0;
+          const delta = parseFloat(linea.cantidad);
+          if (currentStock - delta < 0) {
+            toast(`Imposible cancelar: El artículo "${linea.codigo}" se quedaría en stock negativo (Actual: ${currentStock}, A restar: ${delta}).`, 'error');
+            setCancelling(false);
+            return;
+          }
+        }
+      }
+
       const batch = writeBatch(db);
 
-      // 1. Marcar como cancelada
+      // 2. Marcar como cancelada con motivo
       const compraRef = doc(db, 'compras', compra.id);
       batch.update(compraRef, {
         cancelado: true,
+        motivoCancelacion: motivoCancelacion.trim(),
         fechaCancelacion: serverTimestamp(),
-        canceladoPor: user?.email
+        canceladoPor: userCode
       });
 
-      // 2. Revertir stock de cada artículo y generar movimiento
+      // 3. Revertir stock de cada artículo y generar movimiento
       for (const linea of lineas) {
         const artRef = doc(db, 'articulos', linea.articuloId);
         batch.update(artRef, { stock: increment(-parseFloat(linea.cantidad)) });
@@ -418,8 +458,8 @@ function DetalleCompraModal({ compra, onClose, onCancelled }) {
           descripcion: linea.descripcion,
           cantidad:    -parseFloat(linea.cantidad),
           fecha:       Timestamp.now(),
-          usuario:     user?.email,
-          observaciones: `Cancelación de Compra ${compra.folio}`
+          usuario:     userCode,
+          observaciones: `Cancelación de Compra ${compra.folio} — Motivo: ${motivoCancelacion.trim()}`
         });
       }
 
@@ -446,7 +486,7 @@ function DetalleCompraModal({ compra, onClose, onCancelled }) {
               {compra.cancelado && <span className="badge badge-danger">Cancelado</span>}
             </h3>
             <div style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>
-              {format(fecha, "dd 'de' MMMM yyyy", { locale: es })} — {compra.proveedorNombre}
+              {format(fecha, "dd 'de' MMMM yyyy", { locale: es })} — {compra.proveedorNombre} ({compra.formaPago || 'Efectivo'})
             </div>
           </div>
           <button className="btn-icon" onClick={onClose}><X size={18} /></button>
@@ -475,27 +515,61 @@ function DetalleCompraModal({ compra, onClose, onCancelled }) {
               </tbody>
             </table>
           </div>
+
           <div className="totals-box">
+            <div className="total-row">
+              <span>Forma de Pago:</span>
+              <span style={{ fontWeight: 600 }}>{compra.formaPago || 'Efectivo'}</span>
+            </div>
             <div className="total-row">
               <span className="total-main">TOTAL</span>
               <span className="total-main">{fmt(compra.total)}</span>
             </div>
           </div>
+
           {compra.comentarios && (
             <div style={{ marginTop: 12, fontSize: '0.875rem', color: 'var(--color-text-secondary)' }}>
               <strong>Comentarios:</strong> {compra.comentarios}
             </div>
           )}
-          {compra.cancelado && compra.canceladoPor && (
-            <div style={{ marginTop: 8, fontSize: '0.875rem', color: 'var(--color-danger)' }}>
-              <strong>Cancelado por:</strong> {compra.canceladoPor}
+          {compra.cancelado && (
+            <div style={{ marginTop: 12, padding: 12, borderRadius: 8, background: 'var(--color-danger-bg)', color: 'var(--color-danger)' }}>
+              <div><strong>Documento Cancelado por:</strong> {compra.canceladoPor || 'Admin'}</div>
+              <div><strong>Motivo de Cancelación:</strong> {compra.motivoCancelacion || 'No especificado'}</div>
+            </div>
+          )}
+
+          {/* Cuadro emergente de motivo de cancelación */}
+          {showCancelPrompt && (
+            <div style={{
+              marginTop: 16, padding: 16, borderRadius: 8,
+              border: '1px solid var(--color-danger)', background: 'var(--color-surface-2)'
+            }}>
+              <label className="form-label required" style={{ color: 'var(--color-danger)', fontWeight: 700 }}>
+                Motivo de cancelación (Obligatorio)
+              </label>
+              <textarea
+                className="form-control"
+                rows={2}
+                value={motivoCancelacion}
+                onChange={e => setMotivoCancelacion(e.target.value)}
+                placeholder="Ingresa la razón de la cancelación..."
+              />
+              <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 12 }}>
+                <button className="btn btn-secondary btn-sm" onClick={() => setShowCancelPrompt(false)}>
+                  Atrás
+                </button>
+                <button className="btn btn-danger btn-sm" onClick={handleConfirmarCancelar} disabled={cancelling}>
+                  {cancelling ? <div className="spinner" style={{ width: 14, height: 14 }} /> : 'Confirmar Cancelación'}
+                </button>
+              </div>
             </div>
           )}
         </div>
         <div className="modal-footer">
-          {can('admin') && !compra.cancelado && (
-            <button className="btn btn-danger" onClick={handleCancelar} disabled={cancelling}>
-              {cancelling ? <div className="spinner" style={{ width: 16, height: 16 }} /> : 'Cancelar Compra'}
+          {can('admin') && !compra.cancelado && !showCancelPrompt && (
+            <button className="btn btn-danger" onClick={() => setShowCancelPrompt(true)}>
+              Cancelar Compra
             </button>
           )}
           <button className="btn btn-secondary" onClick={onClose}>Cerrar</button>
@@ -514,6 +588,7 @@ export default function Compras() {
   const [detalle, setDetalle] = useState(null);
   const { fmt } = useConfig();
   const { can } = useAuth();
+  const location = useLocation();
 
   const load = async () => {
     setLoading(true);
@@ -521,11 +596,19 @@ export default function Compras() {
       collection(db, 'compras'),
       orderBy('fechaCreacion', 'desc')
     ));
-    setCompras(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+    const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    setCompras(list);
+
+    // Si viene redirigido desde el Buscador Global del Navbar
+    if (location.state?.openId) {
+      const match = list.find(c => c.id === location.state.openId || c.folio === location.state.openId);
+      if (match) setDetalle(match);
+    }
+
     setLoading(false);
   };
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); }, [location.state]);
 
   const filtered = compras.filter(c =>
     c.folio?.toLowerCase().includes(search.toLowerCase()) ||
@@ -574,6 +657,7 @@ export default function Compras() {
                   <th>Folio</th>
                   <th>Fecha</th>
                   <th>Proveedor</th>
+                  <th>Forma de Pago</th>
                   <th>Estado</th>
                   <th>Total</th>
                   <th>Acciones</th>
@@ -591,6 +675,9 @@ export default function Compras() {
                         {format(fecha, 'dd/MM/yyyy')}
                       </td>
                       <td style={{ fontWeight: 600, fontSize: '0.875rem' }}>{c.proveedorNombre}</td>
+                      <td>
+                        <span className="badge badge-info">{c.formaPago || 'Efectivo'}</span>
+                      </td>
                       <td>
                         <span className={`badge ${c.cancelado ? 'badge-danger' : 'badge-success'}`}>
                           {c.cancelado ? 'Cancelada' : 'Completada'}

@@ -1,12 +1,13 @@
 import { useState, useEffect, useRef } from 'react';
-import { db, storage } from '../../firebase/config';
+import { db } from '../../firebase/config';
 import {
   collection, getDocs, addDoc, updateDoc, deleteDoc,
   doc, serverTimestamp, query, orderBy, where
 } from 'firebase/firestore';
-import { ref as storageRef, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
+import { useConfig } from '../../contexts/ConfigContext';
+import { uploadToCloudinary } from '../../utils/cloudinary';
 import {
   Plus, Search, Edit2, Trash2, X, ImagePlus, Package,
   CheckCircle, XCircle, Eye
@@ -29,6 +30,7 @@ function ArticuloModal({ item, onClose, onSaved, grupos, unidades }) {
   const fileRef = useRef();
   const { toast } = useToast();
   const { user } = useAuth();
+  const { config } = useConfig();
 
   const set = (field, value) => {
     setForm(f => ({ ...f, [field]: value }));
@@ -57,17 +59,11 @@ function ArticuloModal({ item, onClose, onSaved, grupos, unidades }) {
       let imagenUrl = form.imagenUrl || '';
 
       if (imgFile) {
-        const path = `articulos/${Date.now()}_${imgFile.name}`;
-        const sRef = storageRef(storage, path);
-        await uploadBytes(sRef, imgFile);
-        imagenUrl = await getDownloadURL(sRef);
-        // Eliminar imagen anterior si existe
-        if (form.imagenUrl) {
-          try {
-            await deleteObject(storageRef(storage, form.imagenUrl));
-          } catch {}
-        }
+        toast('Subiendo imagen a Cloudinary...', 'info');
+        imagenUrl = await uploadToCloudinary(imgFile, config);
       }
+
+      const userCode = user?.codigo || user?.nombre || user?.email || 'Sistema';
 
       const payload = {
         ...form,
@@ -76,7 +72,7 @@ function ArticuloModal({ item, onClose, onSaved, grupos, unidades }) {
         precioVenta:  parseFloat(form.precioVenta)  || 0,
         stock:        parseFloat(form.stock)        || 0,
         stockMinimo:  parseFloat(form.stockMinimo)  || 5,
-        modificadoPor: user?.email,
+        modificadoPor: userCode,
         fechaModificacion: serverTimestamp(),
       };
 
@@ -85,7 +81,7 @@ function ArticuloModal({ item, onClose, onSaved, grupos, unidades }) {
         toast('Artículo actualizado correctamente', 'success');
       } else {
         payload.fechaCreacion = serverTimestamp();
-        payload.creadoPor = user?.email;
+        payload.creadoPor = userCode;
         await addDoc(collection(db, 'articulos'), payload);
         toast('Artículo registrado correctamente', 'success');
       }

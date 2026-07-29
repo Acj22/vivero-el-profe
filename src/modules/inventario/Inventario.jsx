@@ -132,9 +132,8 @@ export default function Inventario() {
                         {a.codigo}
                       </td>
                       <td>
-                        <div style={{ fontWeight: 600, fontSize: '0.875rem' }}>{a.nombre || '—'}</div>
-                        <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>
-                          {a.descripcion?.substring(0, 50)}
+                        <div style={{ fontWeight: 600, fontSize: '0.875rem' }}>
+                          {a.descripcion || '—'}
                         </div>
                       </td>
                       <td>{a.grupo || '—'}</td>
